@@ -1,18 +1,21 @@
-# Import required libraries
-from collections import Counter
-import numpy as np
-import matplotlib.pyplot as plt
+"""Calculate station-level flood hazard and risk for Hong Kong metro scenarios."""
+
 import math
-import pandas as pd
 import os
 import pickle
-from datetime import datetime
 import time
+from datetime import datetime
 from pathlib import Path
 
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
 WORKFLOW_DIR = Path(__file__).resolve().parent
-DATA_DIR = Path(os.environ.get('HK_METRO_DATA_DIR', WORKFLOW_DIR / 'data'))
-MODEL_OUTPUT_DIR = Path(os.environ.get('HK_METRO_MODEL_OUTPUT_DIR', DATA_DIR / 'model_outputs'))
+DATA_DIR = Path(os.environ.get('HK_METRO_DATA_DIR', WORKFLOW_DIR / 'data')).expanduser()
+MODEL_OUTPUT_DIR = Path(
+    os.environ.get('HK_METRO_MODEL_OUTPUT_DIR', DATA_DIR / 'model_outputs')
+).expanduser()
 
 class MetroFloodRisk:
     def __init__(self, scenario=None):
@@ -47,7 +50,7 @@ class MetroFloodRisk:
         self.checkpoint_dir = os.path.join(self.output_dir, 'checkpoints')
         os.makedirs(self.checkpoint_dir, exist_ok=True)
 
-        # Other instance variables
+        # Runtime state populated by the data-loading methods.
         self.station_positions = []
         self.station_nolist = []
 
@@ -61,7 +64,7 @@ class MetroFloodRisk:
     def load_station_data(self):
         """Load station number data"""
         stationno_path = DATA_DIR / 'metro' / 'station_30m_utm.asc'
-        self.stationno_data = []  # 存储为类属性
+        self.stationno_data = []
         with open(stationno_path, 'r') as file:
             for _ in range(6):
                 next(file)
@@ -76,7 +79,7 @@ class MetroFloodRisk:
         self.station_nolist = sorted([x for x in station_no if x != '-9999'])
 
         # Get station positions
-        self.station_positions = []  # 清空之前的数据
+        self.station_positions = []
         for No in self.station_nolist:
             for i, row in enumerate(self.stationno_data):
                 for j, elem in enumerate(row):

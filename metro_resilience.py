@@ -1,29 +1,39 @@
-from collections import Counter
-import pandas as pd
-import numpy as np
+"""Assess station and line resilience under metro flood scenarios."""
+
 import math
-import matplotlib.pyplot as plt
-from scipy.integrate import simps
 import os
-import sys
 from pathlib import Path
-import warnings
-warnings.filterwarnings('ignore')  # Optional: suppress warnings
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from scipy.integrate import simps
 
 WORKFLOW_DIR = Path(__file__).resolve().parent
-DATA_DIR = Path(os.environ.get('HK_METRO_DATA_DIR', WORKFLOW_DIR / 'data'))
-MODEL_OUTPUT_DIR = Path(os.environ.get('HK_METRO_MODEL_OUTPUT_DIR', DATA_DIR / 'model_outputs'))
+DATA_DIR = Path(os.environ.get('HK_METRO_DATA_DIR', WORKFLOW_DIR / 'data')).expanduser()
+MODEL_OUTPUT_DIR = Path(
+    os.environ.get('HK_METRO_MODEL_OUTPUT_DIR', DATA_DIR / 'model_outputs')
+).expanduser()
 RESULTS_DIR = WORKFLOW_DIR / 'outputs' / 'resilience'
 
-# !!!!!!!!!only need to change the rainfall_path & time range!!!!!!!!!!!!
+# Analysis configuration can be overridden without editing the source file.
+SCENARIO = os.environ.get('HK_METRO_SCENARIO', 'historical')
+START_TIMESTEP = int(os.environ.get('HK_METRO_START_TIMESTEP', '1'))
+STOP_TIMESTEP = int(os.environ.get('HK_METRO_STOP_TIMESTEP', '400'))
+RAINFALL_SAMPLES = int(os.environ.get('HK_METRO_RAINFALL_SAMPLES', '300'))
+PLOT_STATION_PERFORMANCE = os.environ.get(
+    'HK_METRO_PLOT_STATIONS', ''
+).strip().lower() in {'1', 'true', 'yes', 'y'}
 
-# Global variables and paths
-#timerange = range(1, 481)  # time(1,480)means t=1-479
-timerange = range(1, 400)  # time(1,400)means t=1-399 for historical hdata
-t_rain = np.arange(0, 300)  # np.arange(0,346): t= 0 to 345 need to match rainfall data length
+timerange = range(START_TIMESTEP, STOP_TIMESTEP)
+t_rain = np.arange(RAINFALL_SAMPLES)
 
-# File paths
-rainfall_path = DATA_DIR / 'rainfall' / 'rain_historical.txt'
+rainfall_path = Path(
+    os.environ.get(
+        'HK_METRO_RAINFALL_FILE',
+        DATA_DIR / 'rainfall' / f'rain_{SCENARIO}.txt',
+    )
+).expanduser()
 stationno_path = DATA_DIR / 'metro' / 'station_30m_utm.asc'
 stationxls_path = DATA_DIR / 'metro' / 'station_attributes.xlsx'
 
@@ -64,12 +74,12 @@ sorted_Area = df2_unique['Floor Area (m²)'].sort_index().dropna()
 sorted_Exitnum = df2_unique['Exit count'].sort_index().dropna()
 sorted_Internum = df2_unique['Interchange'].sort_index().dropna()
 
-# 读取所有人口密度数据（已经无量纲化）
+# Load normalized population-density series for each time horizon.
 sorted_PopDensity_hist = df2_unique['Population density_historical'].sort_index().dropna()
 sorted_PopDensity_nf = df2_unique['Population density_nf'].sort_index().dropna()
 sorted_PopDensity_ff = df2_unique['Population density_ff'].sort_index().dropna()
 
-# 根据scenario选择使用哪个人口密度数据
+# Select the population-density series aligned with the rainfall scenario.
 scenario = os.path.basename(rainfall_path).replace('rain_', '').replace('.txt', '')
 
 if 'nf' in scenario:
@@ -108,7 +118,7 @@ def read_h_data(file_path, skip_lines=6):
 
 def resi_assign(h_data, position, thresholds, diameter, Form_sorted):
     """Calculate resilience for a station"""
-    station_x, station_y = position[1], position[2]  #
+    station_x, station_y = position[1], position[2]
     x_start = math.floor(station_x - (diameter - 1) / 2)
     x_end   = math.ceil(station_x  + (diameter - 1) / 2 + 1)
     y_start = math.floor(station_y - (diameter - 1) / 2)
@@ -145,7 +155,7 @@ def resi_assign(h_data, position, thresholds, diameter, Form_sorted):
                 else:
                     resi_buffer[i, j] = (high_threshold - value) / (high_threshold - low_threshold)
 
-    return resi_buffer # performance assignment
+    return resi_buffer
 
 def Pfm_analyse(time, performance):
     """Analyze performance metrics"""
@@ -297,7 +307,7 @@ def plot_line_performance(Pfm_l, rainfall_data):
         fig.delaxes(axes[2, idx % 4])
 
     plt.tight_layout()
-    return fig  # 返回图形对象而不是显示
+    return fig
 
 def plot_RRRR_metrics(Pfm_RRRR):
     """Plot RRRR metrics"""
@@ -351,7 +361,7 @@ def main():
             print("Checkpoint loaded.")
         else:
             print("No checkpoint found, calculating from scratch...")
-            # ONE: Data loading and preprocessing
+            # Load rainfall and station data.
             print("\nStep 1: Loading data...")
             # Load station data
             rainfall_data = np.loadtxt(rainfall_path)
@@ -363,7 +373,7 @@ def main():
                 for row, col in zip(*np.where(stationno_data == No))
             ])
 
-            # TWO: Buffer analysis
+            # Calculate station performance for each model timestep.
             print("\nStep 2: Processing time steps...")
             Pfm_t = {}
             Pfm_s = {position[0]: [] for position in station_positions}
@@ -380,8 +390,6 @@ def main():
 
                 res = [[int(j), np.mean(buf)] for j, buf in time_resi_buffers.items()]
                 Pfm_t[t] = res
-                print(f"t: {t}")
-
                 if (i + 1) % 10 == 0:
                     print(f"Progress: {i+1}/{total_steps} ({(i+1)/total_steps*100:.1f}%)")
 
@@ -394,7 +402,7 @@ def main():
             save_checkpoint(Pfm_s, pfm_checkpoint)
             print("Checkpoint saved.")
 
-        # Debug from here
+        # Calculate network and station resilience metrics.
         print("\nStep 3: Calculating performance metrics...")
         Pfm_l = calculate_line_performance(Pfm_s, E)
 
@@ -420,7 +428,7 @@ def main():
             Pfm_ttt_s[str(station_key)] = [m[0] if m[0] is not None else np.nan for m in metrics[:3]]
             Pfm_RRRR_s[str(station_key)] = metrics[3:]
 
-        # FOUR: Save results
+        # Save tabular results.
         print("\nStep 4: Saving results...")
         output_dir = RESULTS_DIR / f'rst_{scenario}'
         if not os.path.exists(output_dir):
@@ -442,7 +450,7 @@ def main():
             }, index=timerange)
             pfm_l_df.to_excel(writer, sheet_name='Pfm_l')
 
-            # Save other metrics (no changes needed)
+            # Save event timing and resilience metrics.
             ttt_df_l = pd.DataFrame.from_dict(Pfm_ttt_l, orient='index', columns=['t0', 't1', 't2'])
             rrrr_df_l = pd.DataFrame.from_dict(Pfm_RRRR_l, orient='index',
                                              columns=['Resilience', 'Robustness', 'Rapidity', 'ReRe'])
@@ -457,7 +465,7 @@ def main():
             ttt_df_s.to_excel(writer, sheet_name='Pfm_ttt_s')
             rrrr_df_s.to_excel(writer, sheet_name='Pfm_RRRR_s')
 
-        # FIVE: Visualization
+        # Generate summary figures.
         print("\nStep 5: Generating visualizations...")
 
         # 1. Line performance plots
@@ -474,19 +482,18 @@ def main():
         plt.close(fig)
         print("  RRRR metrics plots saved")
 
-        # Comment out station performance plots
-        # # 3. Station performance plots
-        # print("- Generating station performance plots...")
-        # fig = plot_station_performance(Pfm_s, rainfall_data)
-        # fig.savefig(os.path.join(output_dir, f'station_performance_{scenario}.png'))
-        # plt.close(fig)
-        # print("  Station performance plots saved")
+        if PLOT_STATION_PERFORMANCE:
+            print("- Generating station performance plots...")
+            fig = plot_station_performance(Pfm_s, rainfall_data)
+            fig.savefig(os.path.join(output_dir, f'station_performance_{scenario}.png'))
+            plt.close(fig)
+            print("  Station performance plots saved")
 
         print("\nAll results saved to:", output_dir)
 
     except Exception as e:
         print(f"\nError occurred: {e}")
-        raise e
+        raise
     finally:
         plt.close('all')
 
